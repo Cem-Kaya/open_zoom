@@ -20,7 +20,8 @@ struct FileDocumentSnapshot {
     std::shared_ptr<const FileAnnotationCopy> annotations;
 };
 
-// One serial, latest-request-only worker owns the held file and PDF parser.
+// One serial, latest-request-only worker owns the file and PDF parser.
+// TakeSnapshot accepts a ready result and makes it the fallback for failed replacements.
 // Close/destruction revoke publication without joining a third-party decoder.
 class FileDocument final {
 public:

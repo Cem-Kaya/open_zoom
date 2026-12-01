@@ -198,7 +198,7 @@ void OkuFlowApp::InitializeVideoPlayback()
         }
         // A history preference must not persist the temporary replay zoom,
         // camera selector or framing as the user's startup camera intent.
-        const auto config=settingsController_->Settings().currentConfig;
+        const auto config = PreserveCameraFraming(settingsController_->Settings().currentConfig);
         if(!settingsController_->Save(config))ShowStatusMessage(QStringLiteral("OkuFlow could not save settings."));
         PollVideoPlayback();
     });
@@ -261,6 +261,16 @@ void OkuFlowApp::ShutdownVideoPlayback()
 {
     if (videoPlaybackTimer_) videoPlaybackTimer_->stop();
     if (videoDocument_) {
+        rotationQuarterTurns_ = CameraOriginalRotationQuarterTurns();
+        // The final settings write runs after the media state has retired.
+        if (MediaViewSelected() && videoDocument_->cameraView) {
+            const auto& camera = *videoDocument_->cameraView;
+            zoomEnabled_ = camera.enabled;
+            zoomAmount_ = camera.zoom;
+            zoomCenterX_ = camera.x;
+            zoomCenterY_ = camera.y;
+            pipelineOrchestrator_->SetViewportFitMode(camera.fit);
+        }
         videoDocument_->player.Close();
         videoDocument_->audio.Close();
         videoDocument_.reset(); // native owners cancel without joining
@@ -598,6 +608,7 @@ void OkuFlowApp::OpenPendingVideoFile()
     if (!doc.waitingSession.isEmpty() || doc.pendingOpenPath.isEmpty()) return;
     doc.openingPath = std::exchange(doc.pendingOpenPath, {});
     if (FileDocument::SupportsPath(doc.openingPath)) {
+        doc.lastError.clear();
         doc.openingDocument = true;
         doc.openingFile = doc.openingArchive = false;
         const QString directory = userDataPaths_ ? QDir(userDataPaths_->Root()).filePath("Documents") : QString();
@@ -633,6 +644,7 @@ void OkuFlowApp::SelectDocumentPage(int page) {
     auto& doc = *videoDocument_;
     doc.documentRequest = doc.document.SelectPage(page, std::max(4096, doc.documentPage.longEdge));
     doc.openingDocument = doc.documentRequest != 0;
+    if (doc.openingDocument) doc.desiredDocumentEdge = 0;
     PollFileDocument();
 }
 
@@ -690,8 +702,15 @@ bool OkuFlowApp::SaveSelectedFileDocument()
 void OkuFlowApp::PollFileDocument() {
     auto& doc = *videoDocument_;
     const auto result = doc.document.TakeSnapshot();
-    if (result.generation == doc.documentRequest && result.state == FileDocumentSnapshot::State::Failed) {
+    const bool currentFailure = result.generation == doc.documentRequest &&
+        result.state == FileDocumentSnapshot::State::Failed;
+    const bool failedReplacement = currentFailure && doc.kind == VideoDocumentState::Kind::Still &&
+        result.documentGeneration != doc.documentPage.documentGeneration;
+    if (currentFailure && doc.openingDocument) {
         doc.openingDocument = false;
+        // A failed render gets another automatic attempt only after the
+        // desired zoom changes or the reader requests a different page.
+        if (!failedReplacement) doc.documentZoomSettled.invalidate();
         if (doc.lastError != result.error) {
             doc.lastError = result.error;
             ShowStatusMessage(TranslateUi(QStringLiteral("File unavailable")) + QStringLiteral(": ") + result.error);
@@ -763,10 +782,10 @@ void OkuFlowApp::PollFileDocument() {
     ui.source = VideoTransport::Source::Document;
     ui.sourceName = QFileInfo(doc.openingDocument ? result.path : doc.filePath).fileName();
     ui.state = doc.openingDocument ? VideoTransport::State::Opening :
-        result.state == FileDocumentSnapshot::State::Failed ? VideoTransport::State::Unavailable : VideoTransport::State::Paused;
+        currentFailure && !failedReplacement ? VideoTransport::State::Unavailable : VideoTransport::State::Paused;
     ui.page = doc.documentPage.page; ui.pageCount = doc.documentPage.pageCount;
     ui.canSaveFrame = bool(doc.presented) && !doc.openingDocument && !doc.savePending;
-    ui.diagnosticDetail = result.error;
+    if (!failedReplacement) ui.diagnosticDetail = result.error;
     if (doc.transportDocumentId != doc.documentId) { doc.transportDocumentId = doc.documentId; ++doc.transportGeneration; }
     ui.sourceGeneration = doc.transportGeneration;
     mainWindow_->videoTransport()->SetSnapshot(ui);
@@ -781,8 +800,11 @@ void OkuFlowApp::PollFileDocument() {
             std::max(1024, std::max(mainWindow_->renderWidget()->width(), mainWindow_->renderWidget()->height())))), 4096, 8192);
         if (edge != doc.desiredDocumentEdge) { doc.desiredDocumentEdge = edge; doc.documentZoomSettled.start(); }
         if (edge > doc.documentPage.longEdge && doc.documentZoomSettled.isValid() && doc.documentZoomSettled.elapsed() >= 250) {
-            doc.documentRequest = doc.document.SelectPage(doc.documentPage.page, edge);
-            doc.openingDocument = true;
+            const auto request = doc.document.SelectPage(doc.documentPage.page, edge);
+            if (request) {
+                doc.documentRequest = request;
+                doc.openingDocument = true;
+            }
         }
     }
 }
@@ -983,6 +1005,24 @@ int OkuFlowApp::CameraOriginalRotationQuarterTurns() const
 {
     return videoDocument_ && videoDocument_->cameraRotationSaved && MediaViewSelected()
         ? videoDocument_->cameraRotation : rotationQuarterTurns_;
+}
+
+settings::ViewportFitModeSetting OkuFlowApp::CameraViewportFitMode() const
+{
+    return MediaViewSelected() && videoDocument_->cameraView
+        ? videoDocument_->cameraView->fit : pipelineOrchestrator_->ViewportFitMode();
+}
+
+settings::AdvancedConfig OkuFlowApp::PreserveCameraFraming(settings::AdvancedConfig config) const
+{
+    if (MediaViewSelected() && videoDocument_->cameraView) {
+        const auto& camera = *videoDocument_->cameraView;
+        config.zoomEnabled = camera.enabled;
+        config.zoomAmount = camera.zoom;
+        config.zoomCenterX = camera.x;
+        config.zoomCenterY = camera.y;
+    }
+    return config;
 }
 
 std::int64_t OkuFlowApp::SelectedMediaDocumentPts100ns(std::int64_t localPts100ns) const {

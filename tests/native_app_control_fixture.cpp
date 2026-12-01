@@ -617,6 +617,7 @@ public:
     }
     static void ShowToast(OkuFlowApp& app,const QString& text) {app.ShowStatusMessage(text,60000,LivePoliteness::kPolite);}
     static void ClearToast(OkuFlowApp& app) {app.transientStatusMessage_.clear();}
+    static QString Toast(const OkuFlowApp& app) { return app.transientStatusMessage_; }
     static QString StatusText(OkuFlowApp& app) {return app.uiState_->processingStatusLabel_->text();}
     static QString StatusName(OkuFlowApp& app) {return app.uiState_->processingStatusLabel_->accessibleName();}
     // The live-region helper records each announcement it made (text and
@@ -796,6 +797,19 @@ public:
     }
     static int CameraOrientation(const OkuFlowApp& app) {return app.CameraOriginalRotationQuarterTurns();}
     static int SavedOrientation(const OkuFlowApp& app) {return app.settingsController_->Settings().rotationQuarterTurns;}
+    static void SetCameraFraming(OkuFlowApp& app, float zoom, float x, float y,
+                                 settings::ViewportFitModeSetting fit)
+    {
+        app.SetZoom(zoom, {}, true);
+        app.SetZoomCenter(x, y, true, true);
+        app.SetViewportFitMode(fit, false);
+    }
+    static void SaveSettings(OkuFlowApp& app) { app.SavePersistentSettings(); }
+    static void ShutdownVideoPlayback(OkuFlowApp& app) { app.ShutdownVideoPlayback(); }
+    static std::optional<settings::PersistentSettings> CommittedSettings(const OkuFlowApp& app)
+    {
+        return app.settingsController_->LastCommittedSettings();
+    }
     static void ReturnVideo(OkuFlowApp& app) {app.ReturnVideoToCamera();}
     static bool VideoStartAllowed(const OkuFlowApp& app) {return app.BeforeRequestRecording();}
     static void SetCameraActive(OkuFlowApp& app,bool active) {app.cameraActive_=active;}
@@ -2898,6 +2912,87 @@ private slots:
         QTRY_VERIFY2(!NativeControlFixture::CameraPending(app_),NativeControlFixture::CameraPendingDump(app_).constData());QCOMPARE(calls->load(),4);
         NativeControlFixture::DiscoverFixturePhone(app_);QCOMPARE(calls->load(),4);
     }
+    void pdfPageDigitsStayInThePageField()
+    {
+        MainWindow window;
+        window.setSimpleMode(true);
+        window.resize(1200, 720);
+        auto* transport = window.videoTransport();
+        VideoTransport::Snapshot document;
+        document.source = VideoTransport::Source::Document;
+        document.sourceName = QStringLiteral("book.pdf");
+        document.sourceGeneration = 1;
+        document.pageCount = 20;
+        transport->SetSnapshot(document);
+        window.show();
+        QApplication::setActiveWindow(&window);
+        auto* page = transport->findChild<QSpinBox*>("documentPage");
+        QVERIFY(page);
+        page->setFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(page->hasFocus());
+
+        QSignalSpy requests(transport, &VideoTransport::PageRequested);
+        QSignalSpy presets(&window, &MainWindow::quickModeActivated);
+        page->selectAll();
+        QTest::keyClicks(QApplication::focusWidget(), "12");
+        QTest::keyClick(QApplication::focusWidget(), Qt::Key_Return);
+        QCOMPARE(requests.count(), 1);
+        QCOMPARE(requests.at(0).at(0).toInt(), 11);
+        QCOMPARE(presets.count(), 0);
+    }
+
+    void failedPdfReplacementKeepsPageNavigation()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto cleanup = qScopeGuard([&] {
+            NativeControlFixture::ReturnVideo(app_);
+            NativeControlFixture::ClearToast(app_);
+        });
+        uct_test::RegisterFixtureFonts();
+        const auto original = dir.filePath("original.pdf");
+        {
+            QPdfWriter writer(original);
+            QPainter painter(&writer);
+            QVERIFY(painter.isActive());
+            painter.setFont(QFont(QStringLiteral("Arial"), 24));
+            painter.drawText(100, 400, QStringLiteral("First page"));
+            QVERIFY(writer.newPage());
+            painter.drawText(100, 400, QStringLiteral("Second page"));
+            QVERIFY(painter.end());
+        }
+        const auto corrupt = dir.filePath("corrupt.pdf");
+        {
+            QFile file(corrupt);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            QCOMPARE(file.write("invalid PDF"), 11);
+        }
+
+        auto& window = NativeControlFixture::Window(app_);
+        auto* text = window.findChild<QPlainTextEdit*>("documentText");
+        QVERIFY(text);
+        auto* transport = window.videoTransport();
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            NativeControlFixture::ClearToast(app_);
+            NativeControlFixture::OpenVideo(app_, corrupt);
+            QTRY_VERIFY(NativeControlFixture::Toast(app_).contains(QStringLiteral("File unavailable")));
+        }
+
+        NativeControlFixture::OpenVideo(app_, original);
+        QTRY_VERIFY(text->toPlainText().contains(QStringLiteral("First page")));
+        const auto displayed = NativeControlFixture::SelectedVideoFrame(app_);
+        QVERIFY(displayed);
+        NativeControlFixture::ClearToast(app_);
+        NativeControlFixture::OpenVideo(app_, corrupt);
+        QTRY_VERIFY(NativeControlFixture::Toast(app_).contains(QStringLiteral("File unavailable")));
+        QCOMPARE(NativeControlFixture::SelectedVideoFrame(app_), displayed);
+        QCOMPARE(transport->snapshot().state, VideoTransport::State::Paused);
+        QCOMPARE(transport->snapshot().sourceName, QStringLiteral("original.pdf"));
+        transport->jumpButton()->click();
+        QTRY_VERIFY(text->toPlainText().contains(QStringLiteral("Second page")));
+        QCOMPARE(transport->snapshot().page, 1);
+    }
+
     void documentPaneFitsSettingsAfterTabSwitch() {
         uct_test::RegisterFixtureFonts();
         MainWindow window;window.setFont(QFont(QStringLiteral("Segoe UI")));window.resize(1380,985);window.show();
@@ -3018,6 +3113,26 @@ private slots:
         page->setValue(1);
         QTRY_VERIFY_WITH_TIMEOUT(window.videoTransport()->snapshot().page==0 && window.videoTransport()->snapshot().canSaveFrame,5000);
         QCOMPARE(ink->Strokes()[0].points,heart.strokes()[0].points);
+        QToolButton* clearButton = nullptr;
+        for (auto* button : ink->findChildren<QToolButton*>()) {
+            if (button->accessibleName() == QStringLiteral("Clear annotations")) clearButton = button;
+        }
+        QVERIFY(clearButton);
+        QVERIFY(clearButton->accessibleDescription().isEmpty());
+        QSignalSpy snapshots(&window, &MainWindow::annotationSnapshotRequested);
+        clearButton->click();
+        QVERIFY(!ink->HasInk());
+        QCOMPARE(snapshots.count(), 0);
+        const auto previousCopy = LoadFileAnnotations(source, NativeControlFixture::DocumentDirectory(app_));
+        QVERIFY(previousCopy.pages.contains(0));
+        NativeControlFixture::SaveVideo(app_);
+        QTRY_COMPARE(NativeControlFixture::VideoState(app_)["saveState"].toString(), QStringLiteral("committed"));
+        const auto cleared = LoadFileAnnotations(source, NativeControlFixture::DocumentDirectory(app_));
+        QVERIFY2(cleared.error.isEmpty(), qPrintable(cleared.error));
+        QCOMPARE(cleared.pages.size(), 1);
+        QVERIFY(cleared.pages.contains(2));
+        QCOMPARE(cleared.pages[2].size(), 1);
+        QCOMPARE(cleared.pages[2][0].points, star.strokes()[0].points);
         NativeControlFixture::ReturnVideo(app_); QVERIFY(!ink->DocumentInk()); QVERIFY(!ink->HasInk());
         QCOMPARE(window.capturePhotoButton()->accessibleName(),QStringLiteral("Photo"));
     }
@@ -3655,6 +3770,55 @@ private slots:
         QCOMPARE(rows["image.uct.showOriginal"].toObject()["persistence"].toString(),"session_only");
         QVERIFY(Call(context,"uct-off","image_settings_set",{{"image.uct.enabled",false}}).content["ok"].toBool());
         QVERIFY(!NativeControlFixture::UctRequested(app_));service.End(context);
+    }
+
+    // Run last when selecting multiple cases in this fixture. The final
+    // assertion follows the production shutdown order.
+    void documentFramingDoesNotReplaceCameraPreferences()
+    {
+        using FitMode = settings::ViewportFitModeSetting;
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto cleanup = qScopeGuard([&] { NativeControlFixture::ReturnVideo(app_); });
+        NativeControlFixture::VideoOrientation(app_, 1);
+        NativeControlFixture::SetCameraFraming(app_, 2.25f, 0.65f, 0.35f, FitMode::Fit);
+        NativeControlFixture::SaveSettings(app_);
+        const auto savedCamera = NativeControlFixture::CommittedSettings(app_);
+        QVERIFY(savedCamera);
+        const auto& camera = *savedCamera;
+        QCOMPARE(camera.rotationQuarterTurns, 1);
+        QCOMPARE(camera.viewportFitMode, FitMode::Fit);
+        QCOMPARE(camera.currentConfig.zoomEnabled, true);
+        QCOMPARE(camera.currentConfig.zoomAmount, 2.25f);
+        QCOMPARE(camera.currentConfig.zoomCenterX, 0.65f);
+        QCOMPARE(camera.currentConfig.zoomCenterY, 0.35f);
+
+        const auto picture = dir.filePath("picture.png");
+        QImage image(96, 48, QImage::Format_RGB32);
+        image.fill(Qt::white);
+        QVERIFY(image.save(picture));
+        NativeControlFixture::OpenVideo(app_, picture);
+        QTRY_VERIFY(NativeControlFixture::SelectedVideoFrame(app_));
+        QCOMPARE(NativeControlFixture::VideoRecipeOrientation(app_), 0);
+        NativeControlFixture::SetCameraFraming(app_, 1.75f, 0.42f, 0.57f, FitMode::Fill);
+        QCOMPARE(NativeControlFixture::VideoFitMode(app_), FitMode::Fill);
+
+        const auto assertSavedCameraFraming = [&] {
+            const auto saved = NativeControlFixture::CommittedSettings(app_);
+            QVERIFY(saved);
+            const auto& persisted = *saved;
+            QCOMPARE(persisted.rotationQuarterTurns, camera.rotationQuarterTurns);
+            QCOMPARE(persisted.viewportFitMode, camera.viewportFitMode);
+            QCOMPARE(persisted.currentConfig.zoomEnabled, camera.currentConfig.zoomEnabled);
+            QCOMPARE(persisted.currentConfig.zoomAmount, camera.currentConfig.zoomAmount);
+            QCOMPARE(persisted.currentConfig.zoomCenterX, camera.currentConfig.zoomCenterX);
+            QCOMPARE(persisted.currentConfig.zoomCenterY, camera.currentConfig.zoomCenterY);
+        };
+        NativeControlFixture::SaveSettings(app_);
+        assertSavedCameraFraming();
+        NativeControlFixture::ShutdownVideoPlayback(app_);
+        NativeControlFixture::SaveSettings(app_);
+        assertSavedCameraFraming();
     }
 };
 }

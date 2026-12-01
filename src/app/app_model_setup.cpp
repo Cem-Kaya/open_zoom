@@ -98,7 +98,8 @@ void OkuFlowApp::StartUltraClearTextModelSetup() {
             uctModelSetupGeneration_==state->generation &&
             settingsController_->Settings().ultraClearTextModels==state->previous && ultraClearText_;
         if(ready) {
-            ready=settingsController_->SaveModelSelection(CaptureCurrentAdvancedConfig(),state->desired);
+            ready = settingsController_->SaveModelSelection(
+                PreserveCameraFraming(CaptureCurrentAdvancedConfig()), state->desired);
             if(!ready)state->result.detail=settingsController_->LastError();
         }
         if(ready) {

@@ -612,6 +612,11 @@ void AnnotationOverlay::SetDocumentInk(bool enabled)
     SetAccessible(snapshotButton_, enabled ? QStringLiteral("Save document") : QStringLiteral("Save annotated view"),
         enabled ? QStringLiteral("Save document") : QStringLiteral("Save the marked view to lecture notes. Shortcut Control S."));
     RetranslateWidget(snapshotButton_);
+    const auto clearDescription = enabled ? QString() :
+        QStringLiteral("Save a marked snapshot and clear all annotations.");
+    SetLiveAccessibleDescription(clearButton_, clearDescription);
+    clearButton_->setToolTip(enabled ? QStringLiteral("Clear annotations") : clearDescription);
+    RetranslateWidget(clearButton_);
     UpdateUndoButtons();
 }
 bool AnnotationOverlay::HasInk() const noexcept { return model_.hasInk(); }

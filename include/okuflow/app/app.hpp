@@ -342,7 +342,9 @@ private:
     bool DiscardRetiredMediaHoldReadback(UINT64 requestId);
     void AdmitOriginalFrame(CapturedFrame& frame, bool cudaOriginal);
     int CameraOriginalRotationQuarterTurns() const;
+    settings::ViewportFitModeSetting CameraViewportFitMode() const;
     settings::AdvancedConfig CaptureCurrentAdvancedConfig() const;
+    settings::AdvancedConfig PreserveCameraFraming(settings::AdvancedConfig config) const;
     // preservePresetSelection keeps the caller-selected preset id authoritative
     // instead of re-deriving it from the (possibly apply-mutated) live config.
     void ApplyAdvancedConfig(const settings::AdvancedConfig& config,

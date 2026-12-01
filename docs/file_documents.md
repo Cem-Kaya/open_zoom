@@ -33,7 +33,10 @@ parsing, rendering and embedded-text extraction. OkuFlow does not implement a
 PDF parser, font renderer, image codec or text extractor. A serial worker owns
 the held file and parser. One latest request replaces queued navigation;
 generation checks discard stale completion after another file, page or Camera
-selection. Close and destruction do not wait for a decoder on the UI thread.
+selection. The worker retains the accepted document's reader while opening a
+replacement. If the replacement fails, OkuFlow reports that attempt and the
+displayed document remains available for paging and zoom. Close and destruction
+do not wait for a decoder on the UI thread.
 
 Pictures honor Qt's orientation metadata. PDFs render onto white and retain
 their existing text/fonts. Magnification can request a higher-resolution vector
@@ -55,8 +58,10 @@ same owned page for CPU presentation instead of reopening it as a video.
 
 PDF page controls use a native Qt spin box with one-based page numbers and
 Previous/Next page buttons. Video play, time scrub and audio controls are hidden
-for documents. Pan, zoom, rotation, colors, image processing and Save frame reuse
-the selected-media path. Camera framing is restored when returning to Camera.
+for documents. Number keys go to the page field while it has focus, including
+in Simple mode. Pan, zoom, rotation, colors, image processing and Save frame reuse
+the selected-media path. Camera framing is restored when returning to Camera,
+and remains the saved startup view when preferences are written or OkuFlow closes.
 Static files cannot issue video play/seek operations through Assistant/MCP.
 
 Embedded PDF text is shown in the read-only **Document text** pane under
@@ -84,8 +89,9 @@ Camera and video drawing behavior is unchanged.
 save the entire annotated document into `OkuFlow/Documents` under the configured
 OkuFlow folder. The first save creates one working copy; subsequent saves update
 that same file. A drawing on page 1 and another on page 3 are saved together in
-one PDF. Clearing a drawing and saving removes that drawing from the copy. The
-original is never replaced. A matching `.ink.json` sidecar preserves editable
+one PDF. Clear removes the current page's drawing and can be undone. Save
+document then removes that drawing from the saved copy. The original is never
+replaced. A matching `.ink.json` sidecar preserves editable
 page ink when reopening the original in OkuFlow; keep it beside the working
 copy. A modified original has a different content identity and working-copy name.
 An externally changed working copy is preserved and reported instead of being

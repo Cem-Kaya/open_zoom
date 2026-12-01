@@ -272,6 +272,49 @@ private slots:
         doc.Close();
         QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(path+".closed") || QFile::rename(path,path+".closed"),1000);
     }
+    void failedReplacementKeepsTheAcceptedDocument() {
+        using State = FileDocumentSnapshot::State;
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto original = dir.filePath("original.pdf");
+        QVERIFY(MakePdf(original));
+        const auto corrupt = dir.filePath("corrupt.pdf");
+        {
+            QFile file(corrupt);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            QCOMPARE(file.write("invalid PDF"), 11);
+        }
+
+        FileDocument document;
+        document.Open(original, 512);
+        QTRY_COMPARE(document.Snapshot().state, State::Ready);
+        const auto accepted = document.TakeSnapshot();
+        QVERIFY(accepted.text.contains("Embedded document text"));
+
+        const auto superseded = dir.filePath("unaccepted.pdf");
+        QVERIFY(QFile::copy(original, superseded));
+        document.Open(superseded, 512);
+        QTRY_COMPARE(document.Snapshot().state, State::Ready);
+        QCOMPARE(document.Snapshot().path, superseded);
+
+        document.Open(corrupt, 512);
+        QTRY_COMPARE(document.Snapshot().state, State::Failed);
+        QCOMPARE(document.TakeSnapshot().path, corrupt);
+        QCOMPARE(document.SelectPage(3, 512), std::uint64_t{0});
+
+        QVERIFY(document.SelectPage(2, 512) != 0);
+        QTRY_COMPARE(document.Snapshot().state, State::Ready);
+        const auto recovered = document.TakeSnapshot();
+        QCOMPARE(recovered.path, original);
+        QCOMPARE(recovered.documentGeneration, accepted.documentGeneration);
+        QCOMPARE(recovered.page, 2);
+        QVERIFY(recovered.text.contains("Last page"));
+
+        document.Close();
+        document.Open(corrupt, 512);
+        QTRY_COMPARE(document.Snapshot().state, State::Failed);
+        QCOMPARE(document.SelectPage(0, 512), std::uint64_t{0});
+    }
     void singleFrameLayoutHasItsOwnBound() {
         QVERIFY(MediaFrameLayoutFits(2894,4096,2894*4));
         QVERIFY(MediaFrameLayoutFits(4096,4096,4096*4));

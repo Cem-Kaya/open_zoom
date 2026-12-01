@@ -71,9 +71,12 @@ if(OKUFLOW_ENABLE_NATIVE_CONTROL_FIXTURE)
         automaticPhoneChoiceWorksBeforeUsbDiscovery
         usbReplugSelectsPhoneAfterManualWebcamButRepeatedDiscoveryDoesNot
         resumeAndDeviceRemovalReachTheApplication
+        pdfPageDigitsStayInThePageField
+        failedPdfReplacementKeepsPageNavigation
         documentPaneFitsSettingsAfterTabSwitch
         pdfTextAndPicturesShareTheFilePickerWithoutVideoCommands
-        phoneRecoverySurvivesFileReviewAndConnectionLoss)
+        phoneRecoverySurvivesFileReviewAndConnectionLoss
+        documentFramingDoesNotReplaceCameraPreferences)
     set_tests_properties(native_app_file_sources_offscreen PROPERTIES TIMEOUT 30
         LABELS "headless;native-control-opt-in" RESOURCE_LOCK okuflow_process_identity
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_FORCE_STDERR_LOGGING=1"

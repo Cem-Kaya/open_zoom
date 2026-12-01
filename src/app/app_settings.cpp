@@ -54,6 +54,8 @@ void OkuFlowApp::RefreshPresetSelection(bool preserveCurrentSelection)
     const settings::AdvancedConfig current = CaptureCurrentAdvancedConfig();
     const QString matchedPresetId =
         settingsController_->MatchPreset(current, preserveCurrentSelection);
+    auto& stored = settingsController_->MutableSettings().currentConfig;
+    stored = PreserveCameraFraming(std::move(stored));
     if (!uiState_->presetList_) {
         return;
     }
@@ -124,7 +126,7 @@ void OkuFlowApp::SyncCurrentConfigToPersistence(bool preservePresetSelection)
         RefreshPresetSelection();
     } else {
         settingsController_->MutableSettings().currentConfig =
-            CaptureCurrentAdvancedConfig();
+            PreserveCameraFraming(CaptureCurrentAdvancedConfig());
     }
     UpdatePresetDescription();
     UpdateSectionChangedCounts();
@@ -344,8 +346,7 @@ void OkuFlowApp::SavePersistentSettings() {
     settingsController_->MutableSettings().simpleUiMode = simpleUiMode_;
     settingsController_->MutableSettings().viewportRateMode =
         pipelineOrchestrator_->ViewportRateMode();
-    settingsController_->MutableSettings().viewportFitMode =
-        pipelineOrchestrator_->ViewportFitMode();
+    settingsController_->MutableSettings().viewportFitMode = CameraViewportFitMode();
     settingsController_->MutableSettings().recordingCanvasMode = RecordingCanvasMode::Source;
     if (mainWindow_) {
         settingsController_->MutableSettings().advancedPanelWidth = mainWindow_->preferredAdvancedPanelWidth();
@@ -374,7 +375,7 @@ void OkuFlowApp::SavePersistentSettings() {
         settingsController_->MutableSettings().customColorScheme = uiState_->displayColorPicker_->customScheme();
     }
     if (controlTarget_ && controlTarget_->IsApplyingControlledTransition()) return;
-    if (!settingsController_->Save(CaptureCurrentAdvancedConfig())) {
+    if (!settingsController_->Save(PreserveCameraFraming(CaptureCurrentAdvancedConfig()))) {
         const QString error = settingsController_->LastError().isEmpty()
                                   ? QStringLiteral("OkuFlow could not save settings.")
                                   : settingsController_->LastError();

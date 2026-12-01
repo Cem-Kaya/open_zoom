@@ -150,6 +150,17 @@ private slots:
         QCOMPARE(plays.count(),0);
         transport.SetSnapshot(Video());QVERIFY(page->isHidden());QVERIFY(!transport.timeline()->isHidden());
         QVERIFY(!transport.playPauseButton()->isHidden());
+        QVERIFY(transport.jumpButton()->isVisible());
+        for (const auto source : {VideoTransport::Source::Recap, VideoTransport::Source::Recording}) {
+            transport.SetSnapshot(snapshot);
+            QVERIFY(transport.jumpButton()->isHidden());
+            auto other = Recording();
+            other.source = source;
+            transport.SetSnapshot(other);
+            QVERIFY(transport.jumpButton()->isVisible());
+            const auto targets = transport.FocusTargets();
+            QVERIFY(std::find(targets.begin(), targets.end(), transport.jumpButton()) != targets.end());
+        }
     }
     void ordinaryCameraHasNoTimeline()
     {

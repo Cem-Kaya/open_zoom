@@ -460,7 +460,8 @@ bool AppControlTarget::Save() {
     const auto previous = applying_; applying_ = true;
     app_.SavePersistentSettings();
     applying_ = previous;
-    assistantSettingsSaved_=app_.settingsController_->Save(app_.CaptureCurrentAdvancedConfig());
+    assistantSettingsSaved_ = app_.settingsController_->Save(
+        app_.PreserveCameraFraming(app_.CaptureCurrentAdvancedConfig()));
     return assistantSettingsSaved_;
 }
 QJsonValue AppControlTarget::ReadField(const FieldWrite& write) const {

@@ -24,6 +24,7 @@
 #include <QAbstractButton>
 #include <QAction>
 #include <QAccessible>
+#include <QAbstractSpinBox>
 #include <QApplication>
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -467,7 +468,8 @@ bool HasEditableTextFocus()
     QWidget* focus = QApplication::focusWidget();
     while (focus) {
         if (qobject_cast<QLineEdit*>(focus) ||
-            qobject_cast<QPlainTextEdit*>(focus)) {
+            qobject_cast<QPlainTextEdit*>(focus) ||
+            qobject_cast<QAbstractSpinBox*>(focus)) {
             return true;
         }
         if (auto* combo = qobject_cast<QComboBox*>(focus); combo && combo->isEditable()) {
@@ -2042,7 +2044,7 @@ MainWindow::MainWindow()
             this, [this]() {
                 annotationOverlay_->CommitPendingText();
                 if (annotationOverlay_->HasInk()) {
-                    emit annotationSnapshotRequested(1);
+                    if (!annotationOverlay_->DocumentInk()) emit annotationSnapshotRequested(1);
                     annotationOverlay_->ClearInk();
                 }
             });

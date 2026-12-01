@@ -1440,13 +1440,14 @@ bool OkuFlowApp::SetDisplayColorSchemeById(const QString& id) {
     OnDisplayColorSchemeChanged(); return true;
 }
 void OkuFlowApp::SetViewportFitMode(settings::ViewportFitModeSetting mode, bool save) {
-    if (settingsController_->MutableSettings().viewportFitMode == mode) return;
-    settingsController_->MutableSettings().viewportFitMode = mode;
+    if (pipelineOrchestrator_->ViewportFitMode() == mode) return;
     if (uiState_->viewportFitCombo_) {
         const QSignalBlocker blocker(uiState_->viewportFitCombo_);
         uiState_->viewportFitCombo_->setCurrentIndex(mode == settings::ViewportFitModeSetting::Fit ? 1 : 0);
     }
-    pipelineOrchestrator_->SetViewportFitMode(mode); UpdateSectionChangedCounts();
+    pipelineOrchestrator_->SetViewportFitMode(mode);
+    settingsController_->MutableSettings().viewportFitMode = CameraViewportFitMode();
+    UpdateSectionChangedCounts();
     if (save) SavePersistentSettings();
 }
 void OkuFlowApp::OnContrastChanged(int value) {

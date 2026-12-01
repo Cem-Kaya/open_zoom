@@ -1226,8 +1226,8 @@ void VideoTransport::UpdateLayout()
     }
     if (below) secondaryLayout_->addStretch(1);
     secondaryRow_->setVisible(below);
-    for (auto* widget : std::vector<QWidget*>{rewindButton_, playPauseButton_, timeline_,
-                         timeLabel_, saveFrameButton_}) widget->setVisible(!collapsed_);
+    for (auto* widget : std::vector<QWidget*>{rewindButton_, playPauseButton_, jumpButton_,
+                         timeline_, timeLabel_, saveFrameButton_}) widget->setVisible(!collapsed_);
     muteButton_->setVisible(!collapsed_ && muteShown_);
     returnButton_->setVisible(!collapsed_ && returnShown_);
     secondaryRow_->setVisible(!collapsed_ && below);

@@ -16,6 +16,15 @@ namespace okuflow {
 namespace {
 constexpr qint64 kFileBytes = 256ll * 1024 * 1024;
 constexpr qint64 kPagePixels = 16ll * 1024 * 1024;
+
+struct DocumentReader {
+    explicit DocumentReader(const FileDocumentSnapshot& request)
+        : file(request.path), generation(request.documentGeneration) {}
+    QFile file;
+    QPdfDocument pdf;
+    std::uint64_t generation;
+};
+
 QSize RenderSize(QSizeF source, int edge) {
     if (!std::isfinite(source.width()) || !std::isfinite(source.height()) ||
         source.width() <= 0 || source.height() <= 0) return {};
@@ -28,10 +37,10 @@ QSize RenderSize(QSizeF source, int edge) {
 struct FileDocument::Shared {
     std::mutex mutex;
     std::condition_variable changed;
-    FileDocumentSnapshot requested, result;
+    FileDocumentSnapshot requested, result, accepted;
     std::uint64_t generation{}, documentGeneration{};
     bool pending{}, stop{};
-    QString annotationDirectory;
+    QString annotationDirectory, acceptedAnnotationDirectory;
 };
 bool FileDocument::SupportsPath(const QString& path) {
     const auto suffix = QFileInfo(path).suffix().toLower();
@@ -40,50 +49,72 @@ bool FileDocument::SupportsPath(const QString& path) {
 }
 FileDocument::FileDocument() : shared_(std::make_shared<Shared>()) {
     std::thread([s = shared_] {
-        QFile file;
-        QPdfDocument pdf;
-        std::uint64_t opened{};
+        std::unique_ptr<DocumentReader> acceptedReader, candidateReader;
+        std::uint64_t acceptedGeneration{};
         for (;;) {
             FileDocumentSnapshot request;
             QString annotationDirectory;
+            bool hasRequest;
             {
                 std::unique_lock lock(s->mutex);
-                s->changed.wait(lock, [&] { return s->stop || s->pending; });
+                s->changed.wait(lock, [&] {
+                    return s->stop || s->pending || s->accepted.documentGeneration != acceptedGeneration;
+                });
                 if (s->stop) return;
-                request = s->requested; s->pending = false;
-                annotationDirectory = s->annotationDirectory;
+                acceptedGeneration = s->accepted.documentGeneration;
+                hasRequest = s->pending;
+                if (hasRequest) {
+                    request = s->requested;
+                    s->pending = false;
+                    annotationDirectory = s->annotationDirectory;
+                }
             }
-            if (request.path.isEmpty()) { pdf.close(); file.close(); opened = 0; continue; }
+            // Keep the reader for the displayed document while decoding a
+            // replacement. Only the consumer can accept a decoded candidate.
+            if (acceptedReader && acceptedReader->generation != acceptedGeneration)
+                acceptedReader.reset();
+            if (candidateReader && candidateReader->generation == acceptedGeneration)
+                acceptedReader = std::move(candidateReader);
+            if (!hasRequest) continue;
+            if (candidateReader && candidateReader->generation != request.documentGeneration)
+                candidateReader.reset();
+            if (request.path.isEmpty()) continue;
+
+            auto* reader = acceptedReader && acceptedReader->generation == request.documentGeneration
+                ? acceptedReader.get() : candidateReader.get();
+            std::unique_ptr<DocumentReader> opened;
             const auto current = [&] {
                 std::lock_guard lock(s->mutex);
                 return !s->stop && s->generation == request.generation;
             };
             try {
-                if (opened != request.documentGeneration) {
-                    pdf.close(); file.close();
-                    file.setFileName(request.path);
+                if (!reader) {
+                    opened = std::make_unique<DocumentReader>(request);
+                    reader = opened.get();
+                    auto& file = reader->file;
                     if (!file.open(QIODevice::ReadOnly) || file.size() <= 0 || file.size() > kFileBytes)
                         throw QStringLiteral("The local file is unavailable or exceeds 256 MiB.");
                     if (request.pdf) {
-                        pdf.load(&file);
-                        if (pdf.status() != QPdfDocument::Status::Ready || pdf.pageCount() <= 0)
+                        reader->pdf.load(&file);
+                        if (reader->pdf.status() != QPdfDocument::Status::Ready || reader->pdf.pageCount() <= 0)
                             throw QStringLiteral("The PDF is invalid, encrypted, or unsupported.");
                     }
-                    opened = request.documentGeneration;
                     if (!annotationDirectory.isEmpty())
                         request.annotations = std::make_shared<FileAnnotationCopy>(LoadFileAnnotations(request.path, annotationDirectory));
                 }
-                request.pageCount = request.pdf ? pdf.pageCount() : 1;
+                request.pageCount = request.pdf ? reader->pdf.pageCount() : 1;
                 if (request.page < 0 || request.page >= request.pageCount)
                     throw QStringLiteral("The requested page is unavailable.");
                 if (!current()) continue;
                 if (request.pdf) {
+                    auto& pdf = reader->pdf;
                     const auto size = RenderSize(pdf.pagePointSize(request.page), request.longEdge);
                     if (size.isEmpty()) throw QStringLiteral("The PDF page has invalid dimensions.");
                     request.image = pdf.render(request.page, size, {}, QImage::Format_ARGB32, Qt::white);
                     if (!current()) continue;
                     request.text = pdf.getSelectionAtIndex(request.page, 0, 512 * 1024).text();
                 } else {
+                    auto& file = reader->file;
                     file.seek(0);
                     QImageReader reader(&file);
                     reader.setAutoTransform(true);
@@ -108,15 +139,21 @@ FileDocument::FileDocument() : shared_(std::make_shared<Shared>()) {
                 request.state = FileDocumentSnapshot::State::Ready;
             } catch (const QString& error) {
                 request.state = FileDocumentSnapshot::State::Failed; request.error = error;
-                // An unsuccessful load never authorizes reuse of a previous parser.
-                if (opened != request.documentGeneration) { pdf.close(); file.close(); opened = 0; }
             } catch (...) {
                 request.state = FileDocumentSnapshot::State::Failed;
                 request.error = QStringLiteral("The document decoder failed.");
             }
             {
                 std::lock_guard lock(s->mutex);
-                if (!s->stop && s->generation == request.generation) s->result = std::move(request);
+                if (s->stop || s->generation != request.generation) continue;
+                if (request.state == FileDocumentSnapshot::State::Ready) {
+                    if (opened) candidateReader = std::move(opened);
+                    s->requested.pageCount = request.pageCount;
+                } else if (request.documentGeneration != s->accepted.documentGeneration) {
+                    s->requested = s->accepted;
+                    s->annotationDirectory = s->acceptedAnnotationDirectory;
+                }
+                s->result = std::move(request);
             }
         }
     }).detach();
@@ -139,7 +176,7 @@ std::uint64_t FileDocument::Open(QString path, int longEdge, QString annotationD
 std::uint64_t FileDocument::SelectPage(int page, int longEdge) {
     std::lock_guard lock(shared_->mutex);
     if (shared_->requested.path.isEmpty() || page < 0 ||
-        (shared_->result.pageCount && page >= shared_->result.pageCount)) return 0;
+        (shared_->requested.pageCount && page >= shared_->requested.pageCount)) return 0;
     auto& request = shared_->requested;
     request.image = {}; request.pixels.reset(); request.text.clear(); request.error.clear();
     request.page = page; request.longEdge = std::clamp(longEdge, 512, 8192);
@@ -149,7 +186,10 @@ std::uint64_t FileDocument::SelectPage(int page, int longEdge) {
 }
 void FileDocument::Close() {
     std::lock_guard lock(shared_->mutex);
-    ++shared_->generation; shared_->requested = {}; shared_->result = {}; shared_->pending = true;
+    ++shared_->generation; shared_->requested = {}; shared_->result = {}; shared_->accepted = {};
+    shared_->annotationDirectory.clear();
+    shared_->acceptedAnnotationDirectory.clear();
+    shared_->pending = true;
     shared_->changed.notify_one();
 }
 FileDocumentSnapshot FileDocument::Snapshot() const {
@@ -158,6 +198,12 @@ FileDocumentSnapshot FileDocument::Snapshot() const {
 FileDocumentSnapshot FileDocument::TakeSnapshot() {
     std::lock_guard lock(shared_->mutex);
     auto result = shared_->result;
+    if (result.state == FileDocumentSnapshot::State::Ready && result.pixels) {
+        const bool newDocument = shared_->accepted.documentGeneration != result.documentGeneration;
+        shared_->accepted = shared_->requested;
+        shared_->acceptedAnnotationDirectory = shared_->annotationDirectory;
+        if (newDocument) shared_->changed.notify_one();
+    }
     shared_->result.image = {};
     shared_->result.pixels.reset();
     shared_->result.annotations.reset();

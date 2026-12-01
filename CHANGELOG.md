@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+- Failed picture and PDF opens report each attempt and keep the previous
+  document usable, including page navigation.
+- Typing a PDF page number in Simple mode goes to the page field.
+- Jump to live and Jump to end reappear after leaving a single-page document.
+- Reviewing a picture, PDF or live recap preserves saved camera zoom, framing
+  and orientation when preferences are saved or OkuFlow closes.
+- Clearing a drawing on a document page is undoable. Save document updates the
+  annotated copy without publishing the discarded drawing first.
+
 ## [0.4.2] - 2026-11-18
 
 - The bundled adb is rebuilt from the same adb 37.0.0 source as build
