@@ -229,28 +229,18 @@ QString SettingsController::MatchPreset(const settings::AdvancedConfig& current,
         matchedPresetId = settings_.selectedPresetId;
     }
 
-    const auto matches = [this, &current, displayed](const settings::PresetDefinition& preset) {
-        const auto config = ResolvePreset(preset.id);
-        return config && (settings::AreConfigsEquivalent(current, *config) ||
-            (displayed && settings::AreConfigsEquivalent(*displayed, *config)));
+    const auto findMatch = [this](const settings::AdvancedConfig& target) {
+        for (const auto* presets : {&settings::BuiltInPresets(), &std::as_const(settings_.customPresets)}) {
+            for (const auto& preset : *presets) {
+                const auto config = ResolvePreset(preset.id);
+                if (config && settings::AreConfigsEquivalent(target, *config)) return preset.id;
+            }
+        }
+        return QString();
     };
 
-    if (matchedPresetId.isEmpty()) {
-        for (const settings::PresetDefinition& preset : settings::BuiltInPresets()) {
-            if (matches(preset)) {
-                matchedPresetId = preset.id;
-                break;
-            }
-        }
-    }
-    if (matchedPresetId.isEmpty()) {
-        for (const settings::PresetDefinition& preset : settings_.customPresets) {
-            if (matches(preset)) {
-                matchedPresetId = preset.id;
-                break;
-            }
-        }
-    }
+    if (matchedPresetId.isEmpty() && displayed) matchedPresetId = findMatch(*displayed);
+    if (matchedPresetId.isEmpty()) matchedPresetId = findMatch(current);
 
     settings_.selectedPresetId = matchedPresetId;
     settings_.currentConfig = DecorateLiveConfig(current);
