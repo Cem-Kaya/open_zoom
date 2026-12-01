@@ -41,6 +41,8 @@ do not wait for a decoder on the UI thread.
 Pictures honor Qt's orientation metadata. PDFs render onto white and retain
 their existing text/fonts. Magnification can request a higher-resolution vector
 render after 250 ms of settled zoom, with the preceding page staying visible.
+The sharper render of the same page keeps the active text editor, stroke and
+selection in place.
 Pages initially render at a 4096-pixel long edge; requests are capped at 8192
 pixels and 16 megapixels (64 MiB BGRA). This is bounded raster presentation of
 PDF vectors, not unlimited-resolution rendering. The selected file must be at
@@ -113,6 +115,8 @@ save as full-picture PNG copies with the drawing embedded, independent of the
 current viewport crop. Picture export has the same 16-Mpixel bound as document
 presentation. Save runs on the image I/O worker and takes a snapshot of every
 page's ink at the time of the request. Later drawing edits require another Save.
+While that copy is writing, another Save captures the latest edits as one
+waiting snapshot. The writer finishes the current copy before writing it.
 PDF parsing and the export subprocess are local; no provider receives the file.
 Export preserves the normalized size of text and pen strokes on large pages
 and pictures; viewport-specific pixel caps do not shrink them in the saved copy.

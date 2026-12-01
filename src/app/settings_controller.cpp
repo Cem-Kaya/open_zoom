@@ -273,7 +273,8 @@ QString SettingsController::DefaultPromotedPresetName() const
 }
 
 std::optional<settings::PresetDefinition> SettingsController::PromoteCurrentConfig(
-    settings::AdvancedConfig config, const QString& name)
+    settings::AdvancedConfig config, const QString& name,
+    std::optional<settings::AdvancedConfig> startupConfig)
 {
     const auto previousConfigs=settings_.customConfigs;
     const auto previousPresets=settings_.customPresets;
@@ -295,7 +296,7 @@ std::optional<settings::PresetDefinition> SettingsController::PromoteCurrentConf
     settings_.customPresets.push_back(preset);
     settings_.currentConfig = config;
     settings_.selectedPresetId = preset.id;
-    const bool complete=Save(config);
+    const bool complete = Save(startupConfig.value_or(config));
     // Credential cleanup can fail after the new settings generation committed.
     // Preserve that durable success and its warning; only undo an unpublished mode.
     const bool committed=lastCommittedSettings_ && lastCommittedSettings_->selectedPresetId==preset.id;

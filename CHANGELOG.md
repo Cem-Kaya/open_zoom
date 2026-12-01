@@ -6,8 +6,10 @@
   document usable, including page navigation.
 - Typing a PDF page number in Simple mode goes to the page field.
 - Jump to live and Jump to end reappear after leaving a single-page document.
-- Reviewing a picture, PDF or live recap preserves saved camera zoom, framing
-  and orientation when preferences are saved or OkuFlow closes.
+- Reviewing a picture, PDF, video or live recap preserves saved camera zoom,
+  framing and orientation when preferences are saved or OkuFlow closes.
+- A sharper render of the same PDF page keeps an unfinished annotation active.
+  A second Save document request keeps the latest edits to that copy.
 - Clearing a drawing on a document page is undoable. Save document updates the
   annotated copy without publishing the discarded drawing first.
 

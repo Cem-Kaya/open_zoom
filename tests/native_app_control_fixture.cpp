@@ -42,6 +42,7 @@
 #include <QPushButton>
 #include <QToolButton>
 #include <QListWidget>
+#include <QLineEdit>
 #include <QScopeGuard>
 #include <QSlider>
 #include <QTemporaryDir>
@@ -723,6 +724,10 @@ public:
     static void PendingVideoFinalization(OkuFlowApp& app,const RecordingSessionInfo& session) {
         app.OnVideoRecordingStarted(session);
         RecordingManagerTestAccess::PendingFinalization(*app.recordingManager_,session);
+    }
+    static void BeginVideoRecording(OkuFlowApp& app, const RecordingSessionInfo& session)
+    {
+        app.OnVideoRecordingStarted(session);
     }
     static void VideoEnded(OkuFlowApp& app,const RecordingSessionInfo& session) {app.OnVideoRecordingEnded(session);}
     static void ClearVideoFinalization(OkuFlowApp& app) {RecordingManagerTestAccess::ClearPendingFinalization(*app.recordingManager_);}
@@ -2993,6 +2998,93 @@ private slots:
         QCOMPARE(transport->snapshot().page, 1);
     }
 
+    void sharperPdfRenderKeepsAnnotationTextEntry()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("sharpness.pdf");
+        {
+            QPdfWriter writer(path);
+            QPainter painter(&writer);
+            QVERIFY(painter.isActive());
+            painter.drawText(100, 300, QStringLiteral("Annotation fixture"));
+            QVERIFY(painter.end());
+        }
+
+        const HWND hwnd = NativeControlFixture::BeginHiddenFilePresenter(app_);
+        QVERIFY(hwnd);
+        auto& window = NativeControlFixture::Window(app_);
+        const auto cleanup = qScopeGuard([&] {
+            window.setAnnotationMode(false, {}, true);
+            NativeControlFixture::ReturnVideo(app_);
+            NativeControlFixture::EndHiddenFilePresenter(app_, hwnd);
+            window.hide();
+        });
+        window.setSimpleMode(true);
+        window.resize(1100, 760);
+        window.show();
+        NativeControlFixture::OpenVideo(app_, path);
+        QTRY_VERIFY(window.videoTransport()->snapshot().canSaveFrame);
+        const auto lowResolution = NativeControlFixture::SelectedVideoFrame(app_);
+        QVERIFY(lowResolution);
+
+        auto* ink = window.annotationOverlay();
+        QVERIFY(ink && ink->DocumentInk());
+        window.setAnnotationMode(true, AnnotationTool::kText);
+        QTRY_VERIFY(ink->isVisible());
+        ink->SetViewTransform(ComputeViewTransform(ink->width(), ink->height(),
+            ink->width(), ink->height(), 1.0f, 0.5f, 0.5f, ViewportFitMode::kFill));
+        QTest::mouseClick(ink, Qt::LeftButton, Qt::NoModifier,
+            QPoint(ink->width() * 3 / 4, ink->height() / 2));
+        auto* editor = ink->findChild<QLineEdit*>("annotationInlineTextEditor");
+        QVERIFY(editor && editor->isVisible());
+        QTest::keyClicks(editor, "ab");
+
+        NativeControlFixture::SetCameraFraming(app_, 5.0f, 0.5f, 0.5f,
+            settings::ViewportFitModeSetting::Fill);
+        QTRY_VERIFY(NativeControlFixture::SelectedVideoFrame(app_) != lowResolution);
+        const auto sharper = NativeControlFixture::SelectedVideoFrame(app_);
+        QVERIFY(sharper && sharper->height > lowResolution->height);
+        QVERIFY(editor->isVisible());
+        QCOMPARE(editor->text(), QStringLiteral("ab"));
+        QSignalSpy presets(&window, &MainWindow::quickModeActivated);
+        QTest::keyClicks(editor, "s1");
+        QTest::keyClick(editor, Qt::Key_Return);
+        QCOMPARE(presets.count(), 0);
+        QCOMPARE(ink->Strokes().size(), 1);
+        QCOMPARE(ink->Strokes().last().text, QStringLiteral("abs1"));
+    }
+
+    void recordingReviewPreservesTheLatestLiveCameraFraming()
+    {
+        using FitMode = settings::ViewportFitModeSetting;
+        RecordingSessionInfo recording;
+        recording.id = QStringLiteral("camera-framing-fixture");
+        const auto cleanup = qScopeGuard([&] {
+            NativeControlFixture::SetCameraActive(app_, false);
+            NativeControlFixture::ResetVideo(app_);
+        });
+        NativeControlFixture::SetCameraActive(app_, true);
+        NativeControlFixture::BeginVideoRecording(app_, recording);
+        NativeControlFixture::SetCameraFraming(app_, 2.0f, 0.6f, 0.4f, FitMode::Fill);
+        NativeControlFixture::SeekVideo(app_, 0);
+        NativeControlFixture::SetCameraFraming(app_, 4.0f, 0.5f, 0.5f, FitMode::Fill);
+        NativeControlFixture::JumpVideo(app_);
+        NativeControlFixture::SaveSettings(app_);
+        auto saved = NativeControlFixture::CommittedSettings(app_);
+        QVERIFY(saved);
+        QCOMPARE(saved->currentConfig.zoomAmount, 2.0f);
+        QCOMPARE(saved->currentConfig.zoomCenterX, 0.6f);
+        NativeControlFixture::SetCameraFraming(app_, 3.0f, 0.7f, 0.3f, FitMode::Fill);
+        NativeControlFixture::SeekVideo(app_, 0);
+        NativeControlFixture::SetCameraFraming(app_, 4.0f, 0.5f, 0.5f, FitMode::Fill);
+        NativeControlFixture::SaveSettings(app_);
+        saved = NativeControlFixture::CommittedSettings(app_);
+        QVERIFY(saved);
+        QCOMPARE(saved->currentConfig.zoomAmount, 3.0f);
+        QCOMPARE(saved->currentConfig.zoomCenterX, 0.7f);
+    }
+
     void documentPaneFitsSettingsAfterTabSwitch() {
         uct_test::RegisterFixtureFonts();
         MainWindow window;window.setFont(QFont(QStringLiteral("Segoe UI")));window.resize(1380,985);window.show();
@@ -3103,12 +3195,19 @@ private slots:
         QVERIFY(!ink->HasInk());
         AnnotationModel star; star.BeginStroke({0.6,0.7},Qt::blue,0.02);
         star.AppendStrokePoint({0.8,0.7},0.001); star.EndStroke(); ink->RestoreModel(star);
+        const auto revision = NativeControlFixture::VideoState(app_)["saveRevision"].toInteger();
         NativeControlFixture::SaveVideo(app_);
+        star.AddText({0.2, 0.3}, QStringLiteral("Second save"), Qt::red, 0.1);
+        ink->RestoreModel(star);
+        NativeControlFixture::SaveVideo(app_);
+        QCOMPARE(NativeControlFixture::VideoState(app_)["saveRevision"].toInteger(), revision + 2);
         QTRY_COMPARE_WITH_TIMEOUT(NativeControlFixture::VideoState(app_)["saveState"].toString(),QStringLiteral("committed"),5000);
         const auto restored=LoadFileAnnotations(source,NativeControlFixture::DocumentDirectory(app_));
         QVERIFY2(restored.error.isEmpty(),qPrintable(restored.error)); QCOMPARE(restored.pages.size(),2);
         QCOMPARE(restored.pages[0][0].points,heart.strokes()[0].points);
+        QCOMPARE(restored.pages[2].size(), 2);
         QCOMPARE(restored.pages[2][0].points,star.strokes()[0].points);
+        QCOMPARE(restored.pages[2][1].text, QStringLiteral("Second save"));
         QCOMPARE(QDir(NativeControlFixture::DocumentDirectory(app_)).entryList({"page-ink-fixture-*.pdf"},QDir::Files).size(),1);
         page->setValue(1);
         QTRY_VERIFY_WITH_TIMEOUT(window.videoTransport()->snapshot().page==0 && window.videoTransport()->snapshot().canSaveFrame,5000);
@@ -3131,7 +3230,7 @@ private slots:
         QVERIFY2(cleared.error.isEmpty(), qPrintable(cleared.error));
         QCOMPARE(cleared.pages.size(), 1);
         QVERIFY(cleared.pages.contains(2));
-        QCOMPARE(cleared.pages[2].size(), 1);
+        QCOMPARE(cleared.pages[2].size(), 2);
         QCOMPARE(cleared.pages[2][0].points, star.strokes()[0].points);
         NativeControlFixture::ReturnVideo(app_); QVERIFY(!ink->DocumentInk()); QVERIFY(!ink->HasInk());
         QCOMPARE(window.capturePhotoButton()->accessibleName(),QStringLiteral("Photo"));

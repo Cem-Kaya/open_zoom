@@ -341,6 +341,8 @@ private:
     void RetirePendingMediaHoldReadback();
     bool DiscardRetiredMediaHoldReadback(UINT64 requestId);
     void AdmitOriginalFrame(CapturedFrame& frame, bool cudaOriginal);
+    void RememberCameraFramingForReview();
+    void RestoreCameraFraming();
     int CameraOriginalRotationQuarterTurns() const;
     settings::ViewportFitModeSetting CameraViewportFitMode() const;
     settings::AdvancedConfig CaptureCurrentAdvancedConfig() const;

@@ -38,7 +38,8 @@ public:
         const QString& presetId) const;
     QString DefaultPromotedPresetName() const;
     std::optional<settings::PresetDefinition> PromoteCurrentConfig(
-        settings::AdvancedConfig config, const QString& name);
+        settings::AdvancedConfig config, const QString& name,
+        std::optional<settings::AdvancedConfig> startupConfig = std::nullopt);
 
     bool Save(const settings::AdvancedConfig& current);
     // One model-selection commit. Credential cleanup stays queued for ordinary

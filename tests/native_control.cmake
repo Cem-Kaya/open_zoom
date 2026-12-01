@@ -73,6 +73,8 @@ if(OKUFLOW_ENABLE_NATIVE_CONTROL_FIXTURE)
         resumeAndDeviceRemovalReachTheApplication
         pdfPageDigitsStayInThePageField
         failedPdfReplacementKeepsPageNavigation
+        sharperPdfRenderKeepsAnnotationTextEntry
+        recordingReviewPreservesTheLatestLiveCameraFraming
         documentPaneFitsSettingsAfterTabSwitch
         pdfTextAndPicturesShareTheFilePickerWithoutVideoCommands
         phoneRecoverySurvivesFileReviewAndConnectionLoss

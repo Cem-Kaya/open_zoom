@@ -51,11 +51,9 @@ void OkuFlowApp::OnQuickModeOptionsChanged()
 
 void OkuFlowApp::RefreshPresetSelection(bool preserveCurrentSelection)
 {
-    const settings::AdvancedConfig current = CaptureCurrentAdvancedConfig();
+    const auto current = PreserveCameraFraming(CaptureCurrentAdvancedConfig());
     const QString matchedPresetId =
         settingsController_->MatchPreset(current, preserveCurrentSelection);
-    auto& stored = settingsController_->MutableSettings().currentConfig;
-    stored = PreserveCameraFraming(std::move(stored));
     if (!uiState_->presetList_) {
         return;
     }
@@ -189,7 +187,9 @@ void OkuFlowApp::PromoteCurrentConfigToPreset()
         return;
     }
 
-    const auto promoted=settingsController_->PromoteCurrentConfig(CaptureCurrentAdvancedConfig(), name);
+    const auto current = CaptureCurrentAdvancedConfig();
+    const auto promoted = settingsController_->PromoteCurrentConfig(
+        current, name, PreserveCameraFraming(current));
     if(!settingsController_->LastError().isEmpty())ShowStatusMessage(settingsController_->LastError(),10000);
     if(!promoted)return;
 

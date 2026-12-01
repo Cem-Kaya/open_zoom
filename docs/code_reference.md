@@ -189,10 +189,15 @@ It preserves decoder/protocol errors and owner-exit/deadline refusals.
   fallback retain phone retry intent without reclaiming a selected file.
 - `VideoDocumentState::Still`, `PollFileDocument` and `SelectDocumentPage`
   adopt immutable pages into the existing media renderer/UCT/capture pipeline.
+  A sharper render of the current page keeps the active annotation model.
+  `SaveSelectedFileDocument` serializes annotated copy writes with one newest
+  waiting snapshot per active document save.
   `OpenPendingVideoFile` routes file types without changing recording ownership.
   `ReturnVideoToCamera` fences the worker and restores camera framing.
   `PreserveCameraFraming` and `CameraViewportFitMode` keep the camera zoom and
   fit in startup preferences while a picture, PDF or recap is selected.
+  `RememberCameraFramingForReview` captures the live view when review begins,
+  and `RestoreCameraFraming` releases it on return to Camera or Jump to live.
   `ShutdownVideoPlayback` restores retained camera view values before the
   final settings save. `SelectedVideoState` reports static-document/page metadata;
   `PrepareVideoControl` refuses time-based actions for it.

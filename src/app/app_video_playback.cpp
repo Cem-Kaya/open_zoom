@@ -12,6 +12,7 @@
 #include <QPointer>
 #include <QThreadPool>
 #include <QUuid>
+#include <mutex>
 
 namespace okuflow {
 namespace {
@@ -46,6 +47,14 @@ struct OkuFlowApp::VideoDocumentState {
     QMap<QString, QMap<int, AnnotationModel>> documentInk;
     QString documentInkKey;
     QString documentSourceSha256;
+    struct DocumentSave {
+        QString source, sourceSha256, configuredRoot, installDirectory;
+        FilePageInk pages;
+        std::uint64_t revision{};
+    };
+    std::mutex documentSaveMutex;
+    std::optional<DocumentSave> nextDocumentSave;
+    bool documentSaveWorkerActive{}; // Protected by documentSaveMutex.
     struct Part {
         int index{1};
         std::shared_ptr<RecordingArchive> archive;
@@ -341,7 +350,7 @@ bool OkuFlowApp::OpenLiveRecapAt(std::int64_t target,bool play) {
         return true;
     }
     d.recapDeferredSeek.reset();
-    if(!d.cameraView) d.cameraView=VideoDocumentState::CameraView{zoomAmount_,zoomCenterX_,zoomCenterY_,zoomEnabled_,pipelineOrchestrator_->ViewportFitMode()};
+    RememberCameraFramingForReview();
     if(d.followingLive){d.cameraRotation=rotationQuarterTurns_;d.cameraRotationSaved=true;}
     InvalidateMediaSelection();mediaHoldBakedScene_=false;
     d.followingLive=d.pendingHold=d.heldLive=d.pausedDisplayHold=d.resumePending=d.waitingNextPart=false;
@@ -508,6 +517,7 @@ void OkuFlowApp::OnVideoRecordingStopping(const RecordingSessionInfo& session)
     auto& doc = *videoDocument_;
     doc.finishing = true; doc.active = false;
     if (doc.kind == VideoDocumentState::Kind::Recording && doc.followingLive) {
+        RememberCameraFramingForReview();
         doc.cameraRotation = rotationQuarterTurns_; doc.cameraRotationSaved = true;
         const auto livePresentation = lastAnnotationPresentation_;
         const auto liveGpuPresentation = lastAnnotationGpuPresentation_;
@@ -662,40 +672,86 @@ bool OkuFlowApp::SaveSelectedFileDocument()
 {
     if (!videoDocument_ || videoDocument_->kind != VideoDocumentState::Kind::Still) return false;
     auto& doc = *videoDocument_;
-    if (doc.openingDocument || doc.savePending || !doc.presented || !userDataPaths_) return true;
+    if (!doc.presented || !userDataPaths_) {
+        ShowStatusMessage(QStringLiteral("Frame not saved: the selected view is unavailable."));
+        return true;
+    }
+    const auto busyMessage = QStringLiteral("Frame not saved: the image writer is busy. Try again.");
+    if (doc.savePending && doc.saveDocumentId != doc.documentId) {
+        ShowStatusMessage(busyMessage);
+        return true;
+    }
+
     StoreDocumentAnnotations();
-    FilePageInk pages;
+    VideoDocumentState::DocumentSave request;
+    request.source = doc.filePath;
+    request.sourceSha256 = doc.documentSourceSha256;
+    request.configuredRoot = userDataPaths_->ConfiguredRoot();
+    request.installDirectory = QCoreApplication::applicationDirPath();
     const auto& models = doc.documentInk[doc.documentInkKey];
-    for (auto it = models.cbegin(); it != models.cend(); ++it) pages.insert(it.key(),it->strokes());
-    const QString source = doc.filePath;
-    const QString expectedSourceSha256 = doc.documentSourceSha256;
-    const QString configuredRoot = userDataPaths_->ConfiguredRoot();
-    const QString installDirectory = QCoreApplication::applicationDirPath();
+    for (auto it = models.cbegin(); it != models.cend(); ++it) request.pages.insert(it.key(), it->strokes());
+
+    {
+        std::unique_lock lock(doc.documentSaveMutex);
+        if (doc.nextDocumentSave && doc.nextDocumentSave->configuredRoot != request.configuredRoot) {
+            lock.unlock();
+            ShowStatusMessage(busyMessage);
+            return true;
+        }
+        BeginSelectedVideoSaveReceipt();
+        request.revision = doc.saveRevision;
+        // Each request captures the page ink now. The newest waiting save for
+        // this copy supersedes earlier waiting saves, with at most one in flight.
+        doc.nextDocumentSave = std::move(request);
+        if (doc.documentSaveWorkerActive) return true;
+        doc.documentSaveWorkerActive = true;
+    }
+
     const auto document = videoDocument_;
     QPointer<OkuFlowApp> owner(this);
-    BeginSelectedVideoSaveReceipt();
-    const bool queued = imageIoPool_ && imageIoPool_->tryStart([owner,document,source,expectedSourceSha256,configuredRoot,installDirectory,pages] {
-        FileAnnotationCopy saved;
-        try {
-            const UserDataPaths paths(configuredRoot,installDirectory);
-            QString error;
-            const QString directory = paths.Documents(&error);
-            if (!directory.isEmpty()) saved = SaveFileAnnotations(source,directory,pages,expectedSourceSha256);
-            else saved.error = error;
-        } catch (...) { saved.error = QStringLiteral("The document writer failed."); }
-        if (!owner) return;
-        QMetaObject::invokeMethod(owner,[owner,document,saved] {
-            document->savePending = false;
-            document->saveState = saved.committed ? QStringLiteral("committed") : QStringLiteral("failed");
-            if (!owner) return;
-            owner->ShowStatusMessage(saved.committed
-                ? TranslateUi(QStringLiteral("Saved document copy.")) + QStringLiteral(" ") + QDir::toNativeSeparators(saved.path)
-                : TranslateUi(QStringLiteral("File unavailable")) + QStringLiteral(": ") + saved.error);
-            owner->PollVideoPlayback();
-        },Qt::QueuedConnection);
+    const bool queued = imageIoPool_ && imageIoPool_->tryStart([owner, document] {
+        for (;;) {
+            std::optional<VideoDocumentState::DocumentSave> next;
+            {
+                std::lock_guard lock(document->documentSaveMutex);
+                next = std::exchange(document->nextDocumentSave, std::nullopt);
+                if (!next) {
+                    document->documentSaveWorkerActive = false;
+                    return;
+                }
+            }
+
+            FileAnnotationCopy saved;
+            try {
+                const UserDataPaths paths(next->configuredRoot, next->installDirectory);
+                QString error;
+                const QString directory = paths.Documents(&error);
+                if (!directory.isEmpty())
+                    saved = SaveFileAnnotations(next->source, directory, next->pages, next->sourceSha256);
+                else saved.error = error;
+            } catch (...) { saved.error = QStringLiteral("The document writer failed."); }
+
+            if (owner) QMetaObject::invokeMethod(owner, [owner, document, saved, revision = next->revision] {
+                if (!owner || document->saveRevision != revision) return;
+                document->savePending = false;
+                document->saveState = saved.committed ? QStringLiteral("committed") : QStringLiteral("failed");
+                owner->ShowStatusMessage(saved.committed
+                    ? TranslateUi(QStringLiteral("Saved document copy.")) + QStringLiteral(" ") + QDir::toNativeSeparators(saved.path)
+                    : TranslateUi(QStringLiteral("File unavailable")) + QStringLiteral(": ") + saved.error);
+                owner->PollVideoPlayback();
+            }, Qt::QueuedConnection);
+        }
     });
-    if (!queued) { doc.savePending = false; doc.saveState = QStringLiteral("failed");
-        ShowStatusMessage(TranslateUi(QStringLiteral("File unavailable"))); }
+    if (!queued) {
+        {
+            std::lock_guard lock(doc.documentSaveMutex);
+            doc.nextDocumentSave.reset();
+            doc.documentSaveWorkerActive = false;
+        }
+        doc.savePending = false;
+        doc.saveState = QStringLiteral("failed");
+        ShowStatusMessage(busyMessage);
+    }
     return true;
 }
 
@@ -728,9 +784,9 @@ void OkuFlowApp::PollFileDocument() {
         frame->sampleId = ++doc.documentSample; frame->requestGeneration = result.generation;
         const bool newDocument = doc.kind != VideoDocumentState::Kind::Still ||
             doc.documentPage.documentGeneration != result.documentGeneration;
-        StoreDocumentAnnotations();
-        if (newDocument && !doc.cameraView)
-            doc.cameraView = VideoDocumentState::CameraView{zoomAmount_, zoomCenterX_, zoomCenterY_, zoomEnabled_, pipelineOrchestrator_->ViewportFitMode()};
+        const bool changedPage = newDocument || result.page != doc.documentPage.page;
+        if (changedPage) StoreDocumentAnnotations();
+        if (newDocument) RememberCameraFramingForReview();
         if (!doc.cameraRotationSaved) { doc.cameraRotation = rotationQuarterTurns_; doc.cameraRotationSaved = true; }
         doc.player.Close(); doc.audio.Close();
         InvalidateMediaSelection();
@@ -753,11 +809,13 @@ void OkuFlowApp::PollFileDocument() {
             for (auto it = result.annotations->pages.cbegin(); it != result.annotations->pages.cend(); ++it)
                 models[it.key()].RestoreStrokes(it.value());
         }
-        if (auto* ink = mainWindow_->annotationOverlay()) {
-            mainWindow_->setDocumentAnnotationMode(true);
-            auto model = doc.documentInk[inkKey].value(result.page);
-            model.RotateClockwise(rotationQuarterTurns_);
-            ink->RestoreModel(model);
+        if (changedPage) {
+            if (auto* ink = mainWindow_->annotationOverlay()) {
+                mainWindow_->setDocumentAnnotationMode(true);
+                auto model = doc.documentInk[inkKey].value(result.page);
+                model.RotateClockwise(rotationQuarterTurns_);
+                ink->RestoreModel(model);
+            }
         }
         doc.documentPage = result;
         // The owned frame is the sole full-resolution page buffer after adoption.
@@ -784,7 +842,8 @@ void OkuFlowApp::PollFileDocument() {
     ui.state = doc.openingDocument ? VideoTransport::State::Opening :
         currentFailure && !failedReplacement ? VideoTransport::State::Unavailable : VideoTransport::State::Paused;
     ui.page = doc.documentPage.page; ui.pageCount = doc.documentPage.pageCount;
-    ui.canSaveFrame = bool(doc.presented) && !doc.openingDocument && !doc.savePending;
+    ui.canSaveFrame = bool(doc.presented) && !doc.openingDocument &&
+        (!doc.savePending || doc.saveDocumentId == doc.documentId);
     if (!failedReplacement) ui.diagnosticDetail = result.error;
     if (doc.transportDocumentId != doc.documentId) { doc.transportDocumentId = doc.documentId; ++doc.transportGeneration; }
     ui.sourceGeneration = doc.transportGeneration;
@@ -842,14 +901,8 @@ void OkuFlowApp::ReturnVideoToCamera()
     doc.cameraRotationSaved = doc.active;
     doc.recapReader.reset();doc.recapFrame.reset();doc.recapPresented.reset();
     doc.recapDeferredSeek.reset();
-    if(doc.cameraView) {
-        zoomAmount_=doc.cameraView->zoom;zoomEnabled_=doc.cameraView->enabled;
-        SetZoomCenter(doc.cameraView->x,doc.cameraView->y,true,true,false);
-        if(pipelineOrchestrator_->ViewportFitMode()!=doc.cameraView->fit)SetViewportFitMode(doc.cameraView->fit,false);
-        if(uiState_->zoomSlider_){const QSignalBlocker b(uiState_->zoomSlider_);uiState_->zoomSlider_->setValue(int(std::lround(zoomAmount_*kZoomSliderScale)));}
-        if(uiState_->zoomCheckbox_){const QSignalBlocker b(uiState_->zoomCheckbox_);uiState_->zoomCheckbox_->setChecked(zoomEnabled_);}
-        doc.cameraView.reset();
-    }
+    if (wasMedia) RestoreCameraFraming();
+    else doc.cameraView.reset();
     doc.kind = doc.active ? VideoDocumentState::Kind::Recording : cameraActive_ && !doc.recapDocumentId.isEmpty()
         ? VideoDocumentState::Kind::Recap : VideoDocumentState::Kind::Camera;
     if (!doc.active) doc.documentId.clear();
@@ -1001,6 +1054,33 @@ void OkuFlowApp::RequestMediaCpuFallback(const std::string& reason)
     qWarning()<<"Selected video uses CPU compatibility:"<<QString::fromStdString(reason);
 }
 
+void OkuFlowApp::RememberCameraFramingForReview()
+{
+    auto& doc = *videoDocument_;
+    if (!MediaViewSelected() || !doc.cameraView) {
+        doc.cameraView = VideoDocumentState::CameraView{zoomAmount_, zoomCenterX_, zoomCenterY_,
+            zoomEnabled_, pipelineOrchestrator_->ViewportFitMode()};
+    }
+}
+
+void OkuFlowApp::RestoreCameraFraming()
+{
+    const auto camera = std::exchange(videoDocument_->cameraView, std::nullopt);
+    if (!camera) return;
+    zoomAmount_ = camera->zoom;
+    zoomEnabled_ = camera->enabled;
+    SetZoomCenter(camera->x, camera->y, true, true, false);
+    SetViewportFitMode(camera->fit, false);
+    if (uiState_->zoomSlider_) {
+        const QSignalBlocker blocker(uiState_->zoomSlider_);
+        uiState_->zoomSlider_->setValue(int(std::lround(zoomAmount_ * kZoomSliderScale)));
+    }
+    if (uiState_->zoomCheckbox_) {
+        const QSignalBlocker blocker(uiState_->zoomCheckbox_);
+        uiState_->zoomCheckbox_->setChecked(zoomEnabled_);
+    }
+}
+
 int OkuFlowApp::CameraOriginalRotationQuarterTurns() const
 {
     return videoDocument_ && videoDocument_->cameraRotationSaved && MediaViewSelected()
@@ -1134,6 +1214,7 @@ bool OkuFlowApp::AcceptLiveMediaHold(std::vector<std::uint8_t> pixels, UINT widt
         doc.followingLive = (doc.active && doc.kind == VideoDocumentState::Kind::Recording) ||
             (cameraActive_ && doc.kind==VideoDocumentState::Kind::Recap);
         doc.heldUnrecorded = !doc.followingLive;
+        if (doc.followingLive) doc.cameraView.reset();
         ShowStatusMessage(QStringLiteral("Pause unavailable: the displayed frame could not be retained."));
         return false;
     }
@@ -1164,6 +1245,7 @@ bool OkuFlowApp::AcceptLiveMediaHold(std::vector<std::uint8_t> pixels, UINT widt
         doc.followingLive = (doc.active && doc.kind == VideoDocumentState::Kind::Recording) ||
             (cameraActive_ && doc.kind==VideoDocumentState::Kind::Recap);
         doc.heldUnrecorded = !doc.followingLive;
+        if (doc.followingLive) doc.cameraView.reset();
         ShowStatusMessage(QStringLiteral("Pause unavailable: the displayed framing could not be retained exactly."));
         return false;
     }
@@ -1195,7 +1277,11 @@ void OkuFlowApp::SeekSelectedVideo(qint64 positionMs)
     auto& doc = *videoDocument_;
     if(doc.kind==VideoDocumentState::Kind::Recap){OpenLiveRecapAt(std::clamp<std::int64_t>(positionMs,0,INT64_MAX/kTicksPerMs)*kTicksPerMs,false);PollVideoPlayback();return;}
     if (doc.kind == VideoDocumentState::Kind::Camera || doc.kind == VideoDocumentState::Kind::Still || doc.openingDocument || doc.openingFile) return;
-    if (doc.followingLive) { doc.cameraRotation = rotationQuarterTurns_; doc.cameraRotationSaved = true; }
+    if (doc.followingLive) {
+        RememberCameraFramingForReview();
+        doc.cameraRotation = rotationQuarterTurns_;
+        doc.cameraRotationSaved = true;
+    }
     InvalidateMediaSelection();
     doc.followingLive = doc.pendingHold = doc.heldLive = doc.pausedDisplayHold = doc.resumePending = doc.heldUnrecorded = false;
     doc.heldAdmission.reset(); doc.playing = false;
@@ -1250,7 +1336,7 @@ void OkuFlowApp::ToggleSelectedVideoPlayback()
         PollVideoPlayback(); return;
     }
     if (doc.followingLive) {
-        if(!doc.cameraView)doc.cameraView=VideoDocumentState::CameraView{zoomAmount_,zoomCenterX_,zoomCenterY_,zoomEnabled_,pipelineOrchestrator_->ViewportFitMode()};
+        RememberCameraFramingForReview();
         if(doc.kind==VideoDocumentState::Kind::Recap) {
             const auto r=doc.recap.Snapshot();
             if(r.captureOrigin100ns>=0 && presentedCameraCapture_ && presentedCameraCapture_->clock100ns>=0)
@@ -1272,6 +1358,7 @@ void OkuFlowApp::ToggleSelectedVideoPlayback()
         if (!retained) {
             doc.pendingHold = false;
             doc.followingLive = true;
+            doc.cameraView.reset();
             lastAnnotationPresentation_ = livePresentation;
             lastAnnotationGpuPresentation_ = liveGpuPresentation;
             ShowStatusMessage(QStringLiteral("Pause unavailable: the displayed frame could not be retained."));
@@ -1333,7 +1420,11 @@ void OkuFlowApp::JumpSelectedVideoToEnd()
     auto& doc = *videoDocument_;
     if(doc.kind==VideoDocumentState::Kind::Recap){ReturnVideoToCamera();return;}
     if (doc.kind == VideoDocumentState::Kind::Camera || doc.openingFile) return;
-    if (doc.followingLive) { doc.cameraRotation = rotationQuarterTurns_; doc.cameraRotationSaved = true; }
+    if (doc.followingLive) {
+        RememberCameraFramingForReview();
+        doc.cameraRotation = rotationQuarterTurns_;
+        doc.cameraRotationSaved = true;
+    }
     InvalidateMediaSelection();
     doc.player.SetPlaying(false); doc.audio.Close();
     doc.playing = doc.pendingHold = doc.heldLive = doc.pausedDisplayHold = doc.resumePending = doc.heldUnrecorded = false;
@@ -1347,6 +1438,7 @@ void OkuFlowApp::JumpSelectedVideoToEnd()
         doc.completedRequestGeneration = 0;
         doc.frame.reset(); doc.neighbor.reset(); doc.presented.reset();
         doc.followingLive = true;
+        RestoreCameraFraming();
         if (doc.cameraRotationSaved) { rotationQuarterTurns_ = doc.cameraRotation; UpdateRotationUi(); }
         cudaSceneReady_ = cpuSceneReady_ = false;
         cameraFramePresented_ = false; // Live waits for a new real successful camera presentation
@@ -1484,6 +1576,7 @@ void OkuFlowApp::PollVideoPlayback()
             const bool wasOpening = doc.openingFile || doc.openingArchive;
             if (doc.openingFile) {
                 if (!doc.restoringFile) {
+                    RememberCameraFramingForReview();
                     StoreDocumentAnnotations();
                     mainWindow_->setDocumentAnnotationMode(false);
                     InvalidateMediaSelection();
