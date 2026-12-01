@@ -51,9 +51,10 @@ void OkuFlowApp::OnQuickModeOptionsChanged()
 
 void OkuFlowApp::RefreshPresetSelection(bool preserveCurrentSelection)
 {
-    const auto current = PreserveCameraFraming(CaptureCurrentAdvancedConfig());
-    const QString matchedPresetId =
-        settingsController_->MatchPreset(current, preserveCurrentSelection);
+    const auto displayed = CaptureCurrentAdvancedConfig();
+    const auto current = PreserveCameraFraming(displayed);
+    const QString matchedPresetId = settingsController_->MatchPreset(
+        current, preserveCurrentSelection, MediaViewSelected() ? &displayed : nullptr);
     if (!uiState_->presetList_) {
         return;
     }

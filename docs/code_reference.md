@@ -197,7 +197,9 @@ It preserves decoder/protocol errors and owner-exit/deadline refusals.
   `PreserveCameraFraming` and `CameraViewportFitMode` keep the camera zoom and
   fit in startup preferences while a picture, PDF or recap is selected.
   `RememberCameraFramingForReview` captures the live view when review begins,
-  and `RestoreCameraFraming` releases it on return to Camera or Jump to live.
+  and `RestoreCameraFraming` releases it on return to Camera, Jump to live, or
+  a refused pause that resumes the camera. Reopening an own recording uses
+  the same saved camera framing as opening a video.
   `ShutdownVideoPlayback` restores retained camera view values before the
   final settings save. `SelectedVideoState` reports static-document/page metadata;
   `PrepareVideoControl` refuses time-based actions for it.

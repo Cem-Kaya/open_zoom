@@ -221,16 +221,18 @@ settings::AdvancedConfig SettingsController::DecorateLiveConfig(
 }
 
 QString SettingsController::MatchPreset(const settings::AdvancedConfig& current,
-                                        bool preserveCurrentSelection)
+                                        bool preserveCurrentSelection,
+                                        const settings::AdvancedConfig* displayed)
 {
     QString matchedPresetId;
     if (preserveCurrentSelection && ResolvePreset(settings_.selectedPresetId)) {
         matchedPresetId = settings_.selectedPresetId;
     }
 
-    const auto matches = [this, &current](const settings::PresetDefinition& preset) {
+    const auto matches = [this, &current, displayed](const settings::PresetDefinition& preset) {
         const auto config = ResolvePreset(preset.id);
-        return config && settings::AreConfigsEquivalent(current, *config);
+        return config && (settings::AreConfigsEquivalent(current, *config) ||
+            (displayed && settings::AreConfigsEquivalent(*displayed, *config)));
     };
 
     if (matchedPresetId.isEmpty()) {

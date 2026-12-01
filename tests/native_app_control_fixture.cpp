@@ -3083,6 +3083,12 @@ private slots:
         QVERIFY(saved);
         QCOMPARE(saved->currentConfig.zoomAmount, 3.0f);
         QCOMPARE(saved->currentConfig.zoomCenterX, 0.7f);
+        QVERIFY(!NativeControlFixture::RefusePendingLiveHold(app_, false, true));
+        NativeControlFixture::SaveSettings(app_);
+        saved = NativeControlFixture::CommittedSettings(app_);
+        QVERIFY(saved);
+        QCOMPARE(saved->currentConfig.zoomAmount, 3.0f);
+        QCOMPARE(saved->currentConfig.zoomCenterX, 0.7f);
     }
 
     void documentPaneFitsSettingsAfterTabSwitch() {

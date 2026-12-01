@@ -1214,7 +1214,7 @@ bool OkuFlowApp::AcceptLiveMediaHold(std::vector<std::uint8_t> pixels, UINT widt
         doc.followingLive = (doc.active && doc.kind == VideoDocumentState::Kind::Recording) ||
             (cameraActive_ && doc.kind==VideoDocumentState::Kind::Recap);
         doc.heldUnrecorded = !doc.followingLive;
-        if (doc.followingLive) doc.cameraView.reset();
+        if (doc.followingLive) RestoreCameraFraming();
         ShowStatusMessage(QStringLiteral("Pause unavailable: the displayed frame could not be retained."));
         return false;
     }
@@ -1245,7 +1245,7 @@ bool OkuFlowApp::AcceptLiveMediaHold(std::vector<std::uint8_t> pixels, UINT widt
         doc.followingLive = (doc.active && doc.kind == VideoDocumentState::Kind::Recording) ||
             (cameraActive_ && doc.kind==VideoDocumentState::Kind::Recap);
         doc.heldUnrecorded = !doc.followingLive;
-        if (doc.followingLive) doc.cameraView.reset();
+        if (doc.followingLive) RestoreCameraFraming();
         ShowStatusMessage(QStringLiteral("Pause unavailable: the displayed framing could not be retained exactly."));
         return false;
     }
@@ -1553,6 +1553,16 @@ void OkuFlowApp::PollVideoPlayback()
                         } else if (!doc.frame && !doc.pendingHold) doc.OpenPart(index, 0, false);
                         doc.playing = false;
                     } else {
+                        RememberCameraFramingForReview();
+                        if (doc.followingLive || !doc.cameraRotationSaved) {
+                            doc.cameraRotation = rotationQuarterTurns_;
+                            doc.cameraRotationSaved = true;
+                        }
+                        StoreDocumentAnnotations();
+                        mainWindow_->setDocumentAnnotationMode(false);
+                        doc.document.Close();
+                        doc.documentPage = {};
+                        mainWindow_->setDocumentText({});
                         InvalidateMediaSelection();
                         doc.kind = VideoDocumentState::Kind::Recording;
                         doc.documentId = doc.recordingDocumentId;

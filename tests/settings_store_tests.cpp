@@ -1890,12 +1890,15 @@ void SettingsStoreTests::quickModeSaveIsDurableBeforeReturn()
 
     auto startup = live;
     startup.zoomAmount = 2.0f;
+    live.zoomAmount = 4.5f;
     const auto newPreset = reopened.PromoteCurrentConfig(live, QStringLiteral("Document mode"), startup);
     QVERIFY(newPreset);
     SettingsController afterPromotion(path);
     const auto documentMode = afterPromotion.ResolvePreset(newPreset->id);
     QVERIFY(documentMode);
-    QCOMPARE(documentMode->zoomAmount, 3.25f);
+    QCOMPARE(documentMode->zoomAmount, 4.5f);
+    QCOMPARE(afterPromotion.Settings().currentConfig.zoomAmount, 2.0f);
+    QCOMPARE(afterPromotion.MatchPreset(startup, false, &live), newPreset->id);
     QCOMPARE(afterPromotion.Settings().currentConfig.zoomAmount, 2.0f);
 }
 

@@ -33,7 +33,8 @@ public:
     settings::AdvancedConfig DecorateLiveConfig(
         settings::AdvancedConfig config) const;
     QString MatchPreset(const settings::AdvancedConfig& current,
-                        bool preserveCurrentSelection);
+                        bool preserveCurrentSelection,
+                        const settings::AdvancedConfig* displayed = nullptr);
     std::optional<settings::AdvancedConfig> ResolvePreset(
         const QString& presetId) const;
     QString DefaultPromotedPresetName() const;
