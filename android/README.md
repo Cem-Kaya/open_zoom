@@ -7,8 +7,7 @@ parent where Android supports the encoded stream; actual lens availability and
 optical switching remain device-dependent. See [phone zoom](../docs/phone_camera_zoom.md).
 
 Companion app that turns an Android phone into an OkuFlow camera over the
-USB cable. Design, protocol and roadmap:
-[`improvement_ideas/51-okuflow-camera-android.md`](../improvement_ideas/51-okuflow-camera-android.md).
+USB cable. The [protocol guide](PROTOCOL.md) describes how the connection works.
 Toolchain and build commands: [`BUILDING.md`](BUILDING.md).
 
 The phone app requires OkuFlow for Windows on the computer. Download it from

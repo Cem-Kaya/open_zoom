@@ -2,7 +2,7 @@
 <!--
   OkuFlow Camera deliberately declares no INTERNET permission: the camera
   stream only leaves the phone through the USB debugging (adb) tunnel to the
-  OkuFlow Windows app. See improvement_ideas/51-okuflow-camera-android.md.
+  OkuFlow Windows app.
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 

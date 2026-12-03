@@ -747,8 +747,7 @@ legacy `powershell.exe` bridge.
   [`PROTOCOL.md`](../android/PROTOCOL.md) freezes the implemented wire contract.
   [`BUILDING.md`](../android/BUILDING.md)
   records the installed user-owned toolchain, off-Drive outputs, build/test/lint,
-  and optional one-device installation. [`Plan 51`](../improvement_ideas/51-okuflow-camera-android.md)
-  tracks hardware acceptance and remaining phone zoom, quality and packaging work.
+  and optional one-device installation.
   [`PLAY_READINESS.md`](../android/PLAY_READINESS.md) records the first
   `com.okuflow` closed-test scope, persistent Pause/Resume, offline privacy/notices,
   private upload signing and remaining Console/device gates.
@@ -764,15 +763,6 @@ legacy `powershell.exe` bridge.
 - [`docs/hardcoded_paths.md`](hardcoded_paths.md): machine defaults and magic values.
 - [`docs/rotation_ui_notes.md`](rotation_ui_notes.md): orientation ownership and the
   rotated-frame resample contract.
-- [`improvement_ideas/00-status-and-priority.md`](../improvement_ideas/00-status-and-priority.md):
-  remaining work reconciled against Windows 0.3.1, with completed work separated.
-- [`improvement_ideas/README.md`](../improvement_ideas/README.md):
-  the compact topic map and backlog-maintenance rules. Obsolete plans/reports
-  were removed; cited evidence remains linked to immutable release history.
-- [`improvement_ideas/03-performance-gpu-cpu.md`](../improvement_ideas/03-performance-gpu-cpu.md):
-  remaining latency investigations and optional smaller-download design.
-- [`improvement_ideas/55-uct-quality-and-reading.md`](../improvement_ideas/55-uct-quality-and-reading.md):
-  current OCR quality/reading proposals and the intentionally parked model split.
 - [`docs/THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md): third-party attribution and redistribution notes.
 
 ## Current Gaps

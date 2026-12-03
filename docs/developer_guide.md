@@ -543,9 +543,7 @@ instruction and one large action at a time.
 The local Android toolchain is ready. Build the debug APK and run JVM tests
 with `pwsh -NoProfile -File scripts/build_android.ps1 -Lint`; see
 [`android/BUILDING.md`](../android/BUILDING.md) for local output paths and
-device installation. [`Plan 51`](../improvement_ideas/51-okuflow-camera-android.md)
-describes Camera2/MediaCodec USB streaming, Windows decoding, remote phone
-zoom/camera switching, sustained-quality selection, and motion compensation.
+device installation.
 The companion now streams Camera2/MediaCodec video through separate adb video
 and control channels. Native Windows receives H.264 or optional HEVC through
 Media Foundation, with capability-checked HEVC and an H.264 fallback; the Python
@@ -1126,8 +1124,6 @@ by Windows Credential Manager instead.
 - [`docs/ultra_clear_text.md`](ultra_clear_text.md) for the experimental OCR glyph overlay, its
   clocks, provenance invariants and validation boundaries.
 - [`docs/hardcoded_paths.md`](../docs/hardcoded_paths.md) for machine-specific defaults.
-- [`improvement_ideas/00-status-and-priority.md`](../improvement_ideas/00-status-and-priority.md)
-  for the remaining backlog reconciled against Windows 0.3.1. Completed plans and obsolete audits live in immutable Git history, not a duplicate ideas archive.
 - [`docs/THIRD_PARTY_LICENSES.md`](../docs/THIRD_PARTY_LICENSES.md) for redistribution notes.
 
 ## License
